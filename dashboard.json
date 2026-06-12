@@ -1,0 +1,1188 @@
+{
+  "datasets": [
+    {
+      "name": "ds_ai_daily",
+      "displayName": "AI Daily Usage",
+      "queryLines": [
+        "SELECT   usage_date,   COALESCE(identity_metadata.run_by, 'unknown') AS user_email,   COALESCE(billing_origin_product, 'OTHER') AS product,   COALESCE(sku_name, 'unknown') AS sku,   SUM(usage_quantity) AS dbus FROM system.billing.usage WHERE billing_origin_product IN ('GENIE', 'MODEL_SERVING')   AND usage_date >= date_sub(current_date(), 90) GROUP BY usage_date, user_email, product, sku "
+      ]
+    },
+    {
+      "name": "ds_user_monthly",
+      "displayName": "Per-User Monthly",
+      "queryLines": [
+        "SELECT   COALESCE(identity_metadata.run_by, 'unknown') AS user_email,   DATE_TRUNC('MONTH', usage_date) AS month,   ROUND(SUM(usage_quantity), 2) AS total_dbus,   ROUND(SUM(usage_quantity) * 0.07, 2) AS estimated_cost_usd FROM system.billing.usage WHERE billing_origin_product IN ('GENIE', 'MODEL_SERVING')   AND usage_date >= date_sub(current_date(), 90) GROUP BY user_email, month "
+      ]
+    },
+    {
+      "name": "ds_tokens",
+      "displayName": "Token Analytics",
+      "queryLines": [
+        "SELECT   COALESCE(requester, 'unknown') AS user_email,   COALESCE(requester_type, 'unknown') AS requester_type,   COALESCE(destination_model, 'unknown') AS model,   COUNT(*) AS request_count,   SUM(COALESCE(input_tokens, 0)) AS input_tokens,   SUM(COALESCE(output_tokens, 0)) AS output_tokens,   SUM(COALESCE(total_tokens, 0)) AS total_tokens,   ROUND(AVG(COALESCE(latency_ms, 0)), 0) AS avg_latency_ms FROM system.ai_gateway.usage WHERE event_time >= date_sub(current_date(), 30)   AND status_code = 200 GROUP BY user_email, requester_type, model "
+      ]
+    },
+    {
+      "name": "ds_genie_audit",
+      "displayName": "Genie Activity",
+      "queryLines": [
+        "SELECT   CAST(event_date AS DATE) AS activity_date,   COALESCE(user_identity.email, 'unknown') AS user_email,   action_name,   COUNT(*) AS event_count FROM system.access.audit WHERE service_name IN ('aibiGenie', 'genieChat')   AND event_date >= date_sub(current_date(), 30) GROUP BY activity_date, user_email, action_name "
+      ]
+    },
+    {
+      "name": "ds_budget",
+      "displayName": "Budget Tracking",
+      "queryLines": [
+        "SELECT   COALESCE(identity_metadata.run_by, 'unknown') AS user_email,   DATE_TRUNC('MONTH', usage_date) AS month,   ROUND(SUM(usage_quantity), 2) AS total_dbus,   150.0 AS free_tier_dbus,   ROUND(GREATEST(SUM(usage_quantity) - 150.0, 0), 2) AS paid_dbus,   ROUND(GREATEST(SUM(usage_quantity) - 150.0, 0) * 0.07, 2) AS estimated_paid_cost_usd,   CASE     WHEN SUM(usage_quantity) <= 150 THEN 'Within Free Tier'     ELSE 'Exceeds Free Tier'   END AS tier_status FROM system.billing.usage WHERE billing_origin_product IN ('GENIE', 'MODEL_SERVING')   AND usage_date >= date_sub(current_date(), 90) GROUP BY user_email, month "
+      ]
+    }
+  ],
+  "pages": [
+    {
+      "name": "overview",
+      "displayName": "AI Usage Overview",
+      "layout": [
+        {
+          "widget": {
+            "name": "title-overview",
+            "multilineTextboxSpec": {
+              "lines": [
+                "## AI & Genie Usage Overview"
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 6,
+            "height": 1
+          }
+        },
+        {
+          "widget": {
+            "name": "subtitle-overview",
+            "multilineTextboxSpec": {
+              "lines": [
+                "Daily DBU consumption from Genie and AI Gateway \u2014 last 90 days"
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 1,
+            "width": 6,
+            "height": 1
+          }
+        },
+        {
+          "widget": {
+            "name": "kpi-total-dbus",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_ai_daily",
+                  "fields": [
+                    {
+                      "name": "sum(dbus)",
+                      "expression": "SUM(`dbus`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "sum(dbus)",
+                  "displayName": "Total DBUs"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Total DBUs (90 Days)"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 2,
+            "width": 2,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "kpi-unique-users",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_ai_daily",
+                  "fields": [
+                    {
+                      "name": "countdistinct(user_email)",
+                      "expression": "COUNT(DISTINCT `user_email`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "countdistinct(user_email)",
+                  "displayName": "Users"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Unique Users"
+              }
+            }
+          },
+          "position": {
+            "x": 2,
+            "y": 2,
+            "width": 2,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "kpi-est-cost",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_ai_daily",
+                  "fields": [
+                    {
+                      "name": "sum(dbus)",
+                      "expression": "SUM(`dbus`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "sum(dbus)",
+                  "displayName": "DBUs (\u00d7 $0.07)"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Total DBUs (\u00d7 $0.07 = Cost)"
+              }
+            }
+          },
+          "position": {
+            "x": 4,
+            "y": 2,
+            "width": 2,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "daily-dbus-line",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_ai_daily",
+                  "fields": [
+                    {
+                      "name": "daily(usage_date)",
+                      "expression": "DATE_TRUNC(\"DAY\", `usage_date`)"
+                    },
+                    {
+                      "name": "sum(dbus)",
+                      "expression": "SUM(`dbus`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "line",
+              "encodings": {
+                "x": {
+                  "fieldName": "daily(usage_date)",
+                  "scale": {
+                    "type": "temporal"
+                  },
+                  "displayName": "Date"
+                },
+                "y": {
+                  "fieldName": "sum(dbus)",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "DBUs"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Daily DBU Consumption"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 5,
+            "width": 6,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "dbus-by-product",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_ai_daily",
+                  "fields": [
+                    {
+                      "name": "daily(usage_date)",
+                      "expression": "DATE_TRUNC(\"DAY\", `usage_date`)"
+                    },
+                    {
+                      "name": "sum(dbus)",
+                      "expression": "SUM(`dbus`)"
+                    },
+                    {
+                      "name": "product",
+                      "expression": "`product`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "line",
+              "encodings": {
+                "x": {
+                  "fieldName": "daily(usage_date)",
+                  "scale": {
+                    "type": "temporal"
+                  },
+                  "displayName": "Date"
+                },
+                "y": {
+                  "fieldName": "sum(dbus)",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "DBUs"
+                },
+                "color": {
+                  "fieldName": "product",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "Product"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "DBUs by Product (Genie vs Model Serving)"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 11,
+            "width": 6,
+            "height": 6
+          }
+        }
+      ],
+      "pageType": "PAGE_TYPE_CANVAS"
+    },
+    {
+      "name": "per-user",
+      "displayName": "Per-User Consumption",
+      "layout": [
+        {
+          "widget": {
+            "name": "title-per-user",
+            "multilineTextboxSpec": {
+              "lines": [
+                "## Per-User Consumption"
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 6,
+            "height": 1
+          }
+        },
+        {
+          "widget": {
+            "name": "subtitle-per-user",
+            "multilineTextboxSpec": {
+              "lines": [
+                "Monthly DBU consumption and estimated cost per user \u2014 $0.07/DBU"
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 1,
+            "width": 6,
+            "height": 1
+          }
+        },
+        {
+          "widget": {
+            "name": "top-users-bar",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_user_monthly",
+                  "fields": [
+                    {
+                      "name": "user_email",
+                      "expression": "`user_email`"
+                    },
+                    {
+                      "name": "sum(total_dbus)",
+                      "expression": "SUM(`total_dbus`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "sum(total_dbus)",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Total DBUs"
+                },
+                "y": {
+                  "fieldName": "user_email",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "User"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Top Users by DBU Consumption"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 2,
+            "width": 6,
+            "height": 7
+          }
+        },
+        {
+          "widget": {
+            "name": "user-monthly-table",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_user_monthly",
+                  "fields": [
+                    {
+                      "name": "user_email",
+                      "expression": "`user_email`"
+                    },
+                    {
+                      "name": "month",
+                      "expression": "`month`"
+                    },
+                    {
+                      "name": "total_dbus",
+                      "expression": "`total_dbus`"
+                    },
+                    {
+                      "name": "estimated_cost_usd",
+                      "expression": "`estimated_cost_usd`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "table",
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "user_email",
+                    "displayName": "User"
+                  },
+                  {
+                    "fieldName": "month",
+                    "displayName": "Month"
+                  },
+                  {
+                    "fieldName": "total_dbus",
+                    "displayName": "Total DBUs"
+                  },
+                  {
+                    "fieldName": "estimated_cost_usd",
+                    "displayName": "Est. Cost ($)"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Monthly Consumption by User"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 9,
+            "width": 6,
+            "height": 7
+          }
+        }
+      ],
+      "pageType": "PAGE_TYPE_CANVAS"
+    },
+    {
+      "name": "tokens",
+      "displayName": "Token-Level Analytics",
+      "layout": [
+        {
+          "widget": {
+            "name": "title-tokens",
+            "multilineTextboxSpec": {
+              "lines": [
+                "## Token-Level Analytics"
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 6,
+            "height": 1
+          }
+        },
+        {
+          "widget": {
+            "name": "subtitle-tokens",
+            "multilineTextboxSpec": {
+              "lines": [
+                "Per-request token data from AI Gateway \u2014 last 30 days (requires account admin)"
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 1,
+            "width": 6,
+            "height": 1
+          }
+        },
+        {
+          "widget": {
+            "name": "tokens-by-model-bar",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_tokens",
+                  "fields": [
+                    {
+                      "name": "model",
+                      "expression": "`model`"
+                    },
+                    {
+                      "name": "sum(total_tokens)",
+                      "expression": "SUM(`total_tokens`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "sum(total_tokens)",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Total Tokens"
+                },
+                "y": {
+                  "fieldName": "model",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "Model"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Token Consumption by Model"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 2,
+            "width": 6,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "token-detail-table",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_tokens",
+                  "fields": [
+                    {
+                      "name": "user_email",
+                      "expression": "`user_email`"
+                    },
+                    {
+                      "name": "model",
+                      "expression": "`model`"
+                    },
+                    {
+                      "name": "request_count",
+                      "expression": "`request_count`"
+                    },
+                    {
+                      "name": "input_tokens",
+                      "expression": "`input_tokens`"
+                    },
+                    {
+                      "name": "output_tokens",
+                      "expression": "`output_tokens`"
+                    },
+                    {
+                      "name": "total_tokens",
+                      "expression": "`total_tokens`"
+                    },
+                    {
+                      "name": "avg_latency_ms",
+                      "expression": "`avg_latency_ms`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "table",
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "user_email",
+                    "displayName": "User"
+                  },
+                  {
+                    "fieldName": "model",
+                    "displayName": "Model"
+                  },
+                  {
+                    "fieldName": "request_count",
+                    "displayName": "Requests"
+                  },
+                  {
+                    "fieldName": "input_tokens",
+                    "displayName": "Input Tokens"
+                  },
+                  {
+                    "fieldName": "output_tokens",
+                    "displayName": "Output Tokens"
+                  },
+                  {
+                    "fieldName": "total_tokens",
+                    "displayName": "Total Tokens"
+                  },
+                  {
+                    "fieldName": "avg_latency_ms",
+                    "displayName": "Avg Latency (ms)"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Token Consumption by User & Model"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 8,
+            "width": 6,
+            "height": 7
+          }
+        }
+      ],
+      "pageType": "PAGE_TYPE_CANVAS"
+    },
+    {
+      "name": "genie-activity",
+      "displayName": "Genie Activity",
+      "layout": [
+        {
+          "widget": {
+            "name": "title-genie",
+            "multilineTextboxSpec": {
+              "lines": [
+                "## Genie Activity (Audit Log)"
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 6,
+            "height": 1
+          }
+        },
+        {
+          "widget": {
+            "name": "subtitle-genie",
+            "multilineTextboxSpec": {
+              "lines": [
+                "Genie Spaces and Chat interactions \u2014 last 30 days"
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 1,
+            "width": 6,
+            "height": 1
+          }
+        },
+        {
+          "widget": {
+            "name": "kpi-genie-questions",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_genie_audit",
+                  "fields": [
+                    {
+                      "name": "sum(event_count)",
+                      "expression": "SUM(`event_count`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "sum(event_count)",
+                  "displayName": "Interactions"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Genie Interactions (30d)"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 2,
+            "width": 2,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "kpi-genie-users",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_genie_audit",
+                  "fields": [
+                    {
+                      "name": "countdistinct(user_email)",
+                      "expression": "COUNT(DISTINCT `user_email`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "countdistinct(user_email)",
+                  "displayName": "Users"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Active Genie Users (30d)"
+              }
+            }
+          },
+          "position": {
+            "x": 2,
+            "y": 2,
+            "width": 2,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "kpi-questions-total",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_genie_audit",
+                  "fields": [
+                    {
+                      "name": "sum(event_count)",
+                      "expression": "SUM(`event_count`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "sum(event_count)",
+                  "displayName": "Questions"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Total Questions"
+              }
+            }
+          },
+          "position": {
+            "x": 4,
+            "y": 2,
+            "width": 2,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "daily-genie-line",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_genie_audit",
+                  "fields": [
+                    {
+                      "name": "daily(activity_date)",
+                      "expression": "DATE_TRUNC(\"DAY\", `activity_date`)"
+                    },
+                    {
+                      "name": "sum(event_count)",
+                      "expression": "SUM(`event_count`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "line",
+              "encodings": {
+                "x": {
+                  "fieldName": "daily(activity_date)",
+                  "scale": {
+                    "type": "temporal"
+                  },
+                  "displayName": "Date"
+                },
+                "y": {
+                  "fieldName": "sum(event_count)",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Interactions"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Daily Genie Interactions"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 5,
+            "width": 6,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "top-genie-users-bar",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_genie_audit",
+                  "fields": [
+                    {
+                      "name": "user_email",
+                      "expression": "`user_email`"
+                    },
+                    {
+                      "name": "sum(event_count)",
+                      "expression": "SUM(`event_count`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "sum(event_count)",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Interactions"
+                },
+                "y": {
+                  "fieldName": "user_email",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "User"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Top Users by Genie Usage"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 11,
+            "width": 6,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "genie-user-table",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_genie_audit",
+                  "fields": [
+                    {
+                      "name": "user_email",
+                      "expression": "`user_email`"
+                    },
+                    {
+                      "name": "sum(event_count)",
+                      "expression": "SUM(`event_count`)"
+                    },
+                    {
+                      "name": "min(activity_date)",
+                      "expression": "MIN(`activity_date`)"
+                    },
+                    {
+                      "name": "max(activity_date)",
+                      "expression": "MAX(`activity_date`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "table",
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "user_email",
+                    "displayName": "User"
+                  },
+                  {
+                    "fieldName": "sum(event_count)",
+                    "displayName": "Total Interactions"
+                  },
+                  {
+                    "fieldName": "min(activity_date)",
+                    "displayName": "First Activity"
+                  },
+                  {
+                    "fieldName": "max(activity_date)",
+                    "displayName": "Last Activity"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Genie Usage by User"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 17,
+            "width": 6,
+            "height": 6
+          }
+        }
+      ],
+      "pageType": "PAGE_TYPE_CANVAS"
+    },
+    {
+      "name": "budget-tracking",
+      "displayName": "Budget Tracking",
+      "layout": [
+        {
+          "widget": {
+            "name": "title-budget",
+            "multilineTextboxSpec": {
+              "lines": [
+                "## Budget Tracking \u2014 Free Tier vs Paid"
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 6,
+            "height": 1
+          }
+        },
+        {
+          "widget": {
+            "name": "subtitle-budget",
+            "multilineTextboxSpec": {
+              "lines": [
+                "150 free DBUs/user/month. Paid usage at $0.07/DBU above free tier."
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 1,
+            "width": 6,
+            "height": 1
+          }
+        },
+        {
+          "widget": {
+            "name": "budget-stacked-bar",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_budget",
+                  "fields": [
+                    {
+                      "name": "user_email",
+                      "expression": "`user_email`"
+                    },
+                    {
+                      "name": "tier_status",
+                      "expression": "`tier_status`"
+                    },
+                    {
+                      "name": "sum(total_dbus)",
+                      "expression": "SUM(`total_dbus`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "sum(total_dbus)",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Total DBUs"
+                },
+                "y": {
+                  "fieldName": "user_email",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "User"
+                },
+                "color": {
+                  "fieldName": "tier_status",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "Tier Status"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "User Consumption \u2014 Free vs Paid Tier"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 2,
+            "width": 6,
+            "height": 7
+          }
+        },
+        {
+          "widget": {
+            "name": "budget-detail-table",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_budget",
+                  "fields": [
+                    {
+                      "name": "user_email",
+                      "expression": "`user_email`"
+                    },
+                    {
+                      "name": "month",
+                      "expression": "`month`"
+                    },
+                    {
+                      "name": "total_dbus",
+                      "expression": "`total_dbus`"
+                    },
+                    {
+                      "name": "free_tier_dbus",
+                      "expression": "`free_tier_dbus`"
+                    },
+                    {
+                      "name": "paid_dbus",
+                      "expression": "`paid_dbus`"
+                    },
+                    {
+                      "name": "estimated_paid_cost_usd",
+                      "expression": "`estimated_paid_cost_usd`"
+                    },
+                    {
+                      "name": "tier_status",
+                      "expression": "`tier_status`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "table",
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "user_email",
+                    "displayName": "User"
+                  },
+                  {
+                    "fieldName": "month",
+                    "displayName": "Month"
+                  },
+                  {
+                    "fieldName": "total_dbus",
+                    "displayName": "Total DBUs"
+                  },
+                  {
+                    "fieldName": "free_tier_dbus",
+                    "displayName": "Free Tier (150)"
+                  },
+                  {
+                    "fieldName": "paid_dbus",
+                    "displayName": "Paid DBUs"
+                  },
+                  {
+                    "fieldName": "estimated_paid_cost_usd",
+                    "displayName": "Est. Paid Cost ($)"
+                  },
+                  {
+                    "fieldName": "tier_status",
+                    "displayName": "Status"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Free Tier vs Paid \u2014 Detail by User & Month"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 9,
+            "width": 6,
+            "height": 7
+          }
+        }
+      ],
+      "pageType": "PAGE_TYPE_CANVAS"
+    }
+  ]
+}
